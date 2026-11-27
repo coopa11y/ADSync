@@ -255,6 +255,32 @@ def analyze(
     )
 
 
+@app.command("render-audio")
+def render_audio_only(
+    ad_audio: Path = typer.Argument(..., help="File containing the original companion track"),
+    report: Path = typer.Argument(..., help="Verified JSON alignment report from analyze"),
+    output: Path = typer.Argument(..., help="New audio-only .mka destination"),
+    ad_stream: int = typer.Option(..., "--ad-stream", min=0),
+    duration: float = typer.Option(..., "--duration", help="Target timeline duration in seconds"),
+    language: str = typer.Option("und", "--language"),
+    ad_title: str = typer.Option("Audio Description", "--ad-title"),
+    allow_warp: bool = typer.Option(False, "--allow-warp"),
+    verified_through: Optional[float] = typer.Option(None, "--verified-through"),
+) -> None:
+    """Render a verified timing map to audio only, without remuxing video."""
+    from adsync.rebuild.audio_only import AudioMetadata, render_audio
+    from subprocess import SubprocessError
+
+    _validate_inputs(ad_audio, report)
+    try:
+        render_audio(ad_audio, report, output, stream_index=ad_stream, duration=duration,
+                     allow_warp=allow_warp, verified_through=verified_through,
+                     tags=AudioMetadata(language, ad_title))
+    except (*_USER_ERRORS, SubprocessError, KeyError, TypeError) as exc:
+        console.print(f"Error: {exc}", markup=False)
+        raise typer.Exit(2)
+
+
 # ── debug ────────────────────────────────────────────────────────────────────
 
 

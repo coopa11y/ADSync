@@ -212,10 +212,13 @@ def run_pipeline(
         # windowed correlation runs.
         fp = None
         if config.fingerprint:
+            from adsync.align.fingerprint import LandmarkExtractionError, fingerprint_align
+
             log.info("Step 4.5/12: Fingerprint landmark matching")
             try:
-                from adsync.align.fingerprint import fingerprint_align
                 fp = fingerprint_align(y_vid, y_ad, sr)
+            except LandmarkExtractionError:
+                raise
             except Exception:
                 log.exception("Fingerprinting failed — continuing without it")
                 fp = None
@@ -236,9 +239,12 @@ def run_pipeline(
             )
         if config.speed_detect and fp is not None:
             from adsync.align.speed import detect_speed, stretch_fraction
+            from adsync.align.fingerprint import LandmarkExtractionError
 
             try:
                 det = detect_speed(y_vid, y_ad, sr, baseline=fp)
+            except LandmarkExtractionError:
+                raise
             except Exception:
                 log.exception("Speed detection failed — continuing at native speed")
                 det = None

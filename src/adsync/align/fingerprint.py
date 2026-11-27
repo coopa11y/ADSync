@@ -20,8 +20,10 @@ All numpy; a 2 h pair fingerprints and matches in a few seconds.
 from __future__ import annotations
 
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from threading import Lock
 
 import librosa
 import numpy as np
@@ -30,6 +32,7 @@ from scipy.ndimage import maximum_filter
 from scipy.signal import butter, correlate, sosfiltfilt
 
 from adsync.hardware import effective_thread_count, worker_initializer
+from adsync.align.landmark_workspace import scan_peaks
 
 log = logging.getLogger("adsync")
 
@@ -41,6 +44,12 @@ _FMAX_HZ = 5000.0
 _PEAK_NEIGHBORHOOD = (12, 9)   # (freq bins ~190 Hz, time frames ~144 ms)
 _PEAKS_PER_SEC = 35            # density cap, magnitude-ranked per second
 _FLOOR_PERCENTILE = 70.0       # peaks must clear this global dB percentile
+_LANDMARK_BLOCK_FRAMES = 4096
+_LANDMARK_WORKSPACE_LOCK = Lock()
+
+
+class LandmarkExtractionError(OSError):
+    """Landmark workspace failed; an unattended job must not accept a partial report."""
 
 # ── Landmark pairing ─────────────────────────────────────────────────────────
 _PAIR_DT_MIN = 3       # frames (48 ms)
@@ -297,6 +306,31 @@ def _landmarks(
     sr: int,
 ) -> tuple[NDArray[np.uint32], NDArray[np.float32]]:
     """Constellation → packed landmark hashes with anchor times (seconds)."""
+    if not len(y):
+        return np.empty(0, np.uint32), np.empty(0, np.float32)
+    frames = 1 + len(y) // _HOP
+    if frames <= _LANDMARK_BLOCK_FRAMES:
+        try:
+            return _landmarks_in_memory(y, sr)
+        except (OSError, MemoryError, ValueError) as exc:
+            raise LandmarkExtractionError(f"Could not extract audio landmarks: {exc}") from exc
+    bin_hz = sr / _N_FFT
+    low = max(1, int(_FMIN_HZ / bin_hz))
+    high = min(_N_FFT // 2 + 1, int(_FMAX_HZ / bin_hz))
+    if high <= low:
+        return np.empty(0, np.uint32), np.empty(0, np.float32)
+    with _LANDMARK_WORKSPACE_LOCK:
+        try:
+            peaks = scan_peaks(y, _N_FFT, _HOP, frames, low, high, _PEAK_NEIGHBORHOOD,
+                               _FLOOR_PERCENTILE, _LANDMARK_BLOCK_FRAMES, os.environ.get("ADSYNC_SCRATCH_DIR"))
+            if peaks is None:
+                return np.empty(0, np.uint32), np.empty(0, np.float32)
+            return _pair_landmark_peaks(*peaks, sr)
+        except (OSError, MemoryError, ValueError) as exc:
+            raise LandmarkExtractionError(f"Could not extract audio landmarks: {exc}") from exc
+
+
+def _landmarks_in_memory(y: NDArray[np.floating], sr: int):
     S = np.abs(librosa.stft(y, n_fft=_N_FFT, hop_length=_HOP))
     S_db = 20.0 * np.log10(S + 1e-10)
     del S
@@ -313,11 +347,15 @@ def _landmarks(
     if len(time_idx) == 0:
         return np.empty(0, np.uint32), np.empty(0, np.float32)
     mags = S_db[freq_idx, time_idx]
+    return _pair_landmark_peaks(freq_idx, time_idx, mags, sr)
 
+
+def _pair_landmark_peaks(freq_idx, time_idx, mags, sr):
     # Cap density: keep the strongest peaks per one-second bucket
     frames_per_sec = sr / _HOP
     bucket = (time_idx / frames_per_sec).astype(np.int64)
-    order = np.lexsort((-mags, bucket))     # by bucket, magnitude descending
+    # Match original row-major tie ordering when peaks were scanned by time block.
+    order = np.lexsort((time_idx, freq_idx, -mags, bucket))
     rank_in_bucket = _running_rank(bucket[order])
     keep = order[rank_in_bucket < _PEAKS_PER_SEC]
     keep = keep[np.argsort(time_idx[keep], kind="stable")]

@@ -8,6 +8,7 @@ import logging
 import librosa
 import numpy as np
 from numpy.typing import NDArray
+from adsync.features.framing import centered_samples
 
 from adsync.models import FeatureBundle
 
@@ -20,16 +21,9 @@ def _centered_blocks(
     y: NDArray[np.floating], n_fft: int, hop_length: int, n_frames: int,
 ) -> Iterator[tuple[slice, NDArray[np.floating]]]:
     """Yield contiguous frame ranges with the overlap needed by the FFT."""
-    pad = n_fft // 2
     for first in range(0, n_frames, _BLOCK_FRAMES):
         stop = min(n_frames, first + _BLOCK_FRAMES)
-        start_sample = first * hop_length - pad
-        stop_sample = (stop - 1) * hop_length - pad + n_fft
-        samples = y[max(0, start_sample):min(len(y), stop_sample)]
-        # Pad only at the true signal boundaries, never at internal seams.
-        if start_sample < 0 or stop_sample > len(y):
-            samples = np.pad(samples, (max(0, -start_sample), max(0, stop_sample - len(y))))
-        yield slice(first, stop), samples
+        yield slice(first, stop), centered_samples(y, n_fft, hop_length, first, stop)
 
 
 def extract_basic_features(

@@ -285,6 +285,10 @@ Short endings require independent matching evidence. Sparse soundtrack matches, 
 - [ ] Web UI for non-technical users
 - [ ] Automatic detection of matching AD tracks from a library
 
+## Standalone audio (HearAlong branch)
+
+On the HearAlong downstream branch, `adsync render-audio source.mka report.json aligned.mka --ad-stream 0 --duration 5400` renders a verified analysis report to a new audio-only file. Use `--allow-warp` only for an accepted warp report. Unsupported pitch-changing maps and global speed corrections are rejected, not rendered approximately. `ADSYNC_SCRATCH_DIR` selects a disk-backed directory for native analysis scratch files.
+
 ## Contributing
 
 Issues and PRs welcome. A few things that are especially useful:

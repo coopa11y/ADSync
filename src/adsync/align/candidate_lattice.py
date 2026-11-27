@@ -13,7 +13,8 @@ from typing import Callable
 import librosa
 import numpy as np
 from numpy.typing import NDArray
-from scipy.signal import butter, find_peaks, sosfiltfilt
+from scipy.signal import butter, find_peaks
+from adsync.align.filter_workspace import zero_phase
 
 from adsync.compute import CorrelationBackend
 from adsync.hardware import effective_thread_count, worker_initializer
@@ -94,8 +95,8 @@ def build_candidate_lattice(
         nyq = 0.5 / sec_per_sample
         for edge in _BAND_EDGES:
             sos = butter(4, edge / nyq, btype="low", output="sos")
-            vid_lp.append(sosfiltfilt(sos, vid).astype(np.float32))
-            ad_lp.append(sosfiltfilt(sos, ad).astype(np.float32))
+            vid_lp.append(zero_phase(sos, vid, dtype=np.float32))
+            ad_lp.append(zero_phase(sos, ad, dtype=np.float32))
 
     win_samples = int(window_sec / sec_per_sample)
     step_samples = int(step_sec / sec_per_sample)
